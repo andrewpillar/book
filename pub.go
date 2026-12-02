@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"errors"
 	"flag"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 )
 
 var PubCmd = &Command{
@@ -71,120 +73,10 @@ func pubCmd(cmd *Command, args []string) error {
 	file := args[0]
 	args = args[1:]
 
-	ms, err := ParseManuscript(file)
+	chapters, err := ExpandChapters(args...)
 
 	if err != nil {
 		return err
-	}
-
-	// If chapters have been given, then make sure the manuscript only
-	// contains that chapters we want to publish.
-	if len(args) > 0 {
-		chapters, err := ms.Chapters(args...)
-
-		if err != nil {
-			return err
-		}
-
-		toks := make([]Token, 0, len(ms.Tokens))
-
-		for _, tok := range ms.Tokens {
-			if m, ok := tok.(*Macro); ok {
-				if m.Name == "CHAPTER" || m.Name == "CHAPTER_TITLE" {
-					break
-				}
-			}
-			toks = append(toks, tok)
-		}
-
-		for _, ch := range chapters {
-			toks = append(toks, ch.Tokens...)
-		}
-		ms.Tokens = toks
-	}
-
-	name := file[:len(file)-4] + "." + format
-
-	if out != "" {
-		var namebuf bytes.Buffer
-
-		outbuf := BufferString(out)
-
-		r := outbuf.Get()
-
-	loop:
-		for r != -1 {
-			if r == '%' {
-				switch outbuf.Get() {
-				case -1:
-					break loop
-				case 'T':
-					namebuf.WriteString(ms.DocTitle())
-				case 'A':
-					namebuf.WriteString(ms.Author())
-				}
-
-				r = outbuf.Get()
-				continue
-			}
-
-			namebuf.WriteRune(r)
-			r = outbuf.Get()
-		}
-		name = namebuf.String() + "." + format
-	}
-
-	if wc > 0 {
-		sum := 0
-		pos := 0
-
-		for i, tok := range ms.Tokens {
-			if sum >= wc {
-				pos = i
-				break
-			}
-
-			if txt, ok := tok.(*Text); ok {
-				sum += len(txt.Words())
-			}
-		}
-
-		end := ms.Tokens[pos]
-
-		if txt, ok := end.(*Text); ok {
-			i := sentenceEndPos(txt.Value)
-
-			for i < 0 {
-				pos++
-
-				txt, ok = ms.Tokens[pos].(*Text)
-
-				if !ok {
-					break
-				}
-				i = sentenceEndPos(txt.Value)
-			}
-
-			txt.Value = txt.Value[:i+1]
-
-			ms.Tokens[pos] = txt
-
-			// Increment by one so we include the actual end token.
-			pos++
-		}
-
-		ms.Tokens = ms.Tokens[:pos]
-	}
-
-	// In the case of publishing a single chapter we want to remove the
-	// trailing COLLATE macro. With this in place it will add an additional
-	// blank page to the document, which we don't want.
-	last := ms.Tokens[len(ms.Tokens)-1]
-
-	if m, ok := last.(*Macro); ok {
-		if m.Name == "COLLATE" {
-			ms.Tokens = ms.Tokens[:len(ms.Tokens)-1]
-		}
 	}
 
 	dir := filepath.Dir(file)
@@ -195,9 +87,57 @@ func pubCmd(cmd *Command, args []string) error {
 		return err
 	}
 
+	info, err := ParseInfo(file)
+
+	if err != nil {
+		return err
+	}
+
+	name := file[:len(file)-4] + "." + format
+
+	if out != "" {
+		buf := buffer{
+			buf: []byte(out),
+			pos: 0,
+		}
+
+		r := buf.get()
+
+		tmp := make([]rune, 0, len(name))
+
+	loop:
+		for r != -1 {
+			if r == '%' {
+				switch buf.get() {
+				case -1:
+					break loop
+				case 'T':
+					tmp = append(tmp, []rune(info.Title)...)
+				case 'A':
+					tmp = append(tmp, []rune(info.Author)...)
+				}
+
+				r = buf.get()
+				continue
+			}
+
+			tmp = append(tmp, r)
+			r = buf.get()
+		}
+		name = string(tmp) + "." + format
+	}
+
 	// Since we're now in the same directory as the file itself, we can discard
-	// the absolutepath, and use the base.
+	// the absolute path, and use the base.
 	name = filepath.Base(name)
+
+	wordSum := 0
+	inSentence := false
+
+	chapterCount := 0
+	write := true
+
+	var ch *Chapter
 
 	switch format {
 	case "docx":
@@ -207,7 +147,13 @@ func pubCmd(cmd *Command, args []string) error {
 			}
 		}
 
-		if err := WriteToDOCX(name, ms); err != nil {
+		m, err := OpenManuscript(file)
+
+		if err != nil {
+			return err
+		}
+
+		if err := WriteToDOCX(name, info, m, wc, chapters); err != nil {
 			return err
 		}
 	case "pdf":
@@ -217,12 +163,80 @@ func pubCmd(cmd *Command, args []string) error {
 			return err
 		}
 
-		defer os.Remove(tmp.Name())
-		defer tmp.Close()
+		m, err := OpenManuscript(file)
 
-		if err := ms.WriteTo(tmp); err != nil {
+		if err != nil {
 			return err
 		}
+
+		defer m.Close()
+
+		for m.Parse() {
+			if wc > 0 {
+				if wordSum >= wc && !inSentence {
+					break
+				}
+			}
+
+			l := m.Line()
+
+			if l.Macro == nil {
+				wordSum += CountWords(l.Text)
+
+				for _, r := range l.Text {
+					inSentence = r != '.'
+				}
+				goto doWrite
+			}
+
+			switch l.Macro.Name {
+			case "DOCTYPE":
+				if l.Macro.Arg(0) == "CHAPTER" {
+					chapterCount++
+
+					ch = &Chapter{
+						Count: chapterCount,
+					}
+
+					if len(chapters) > 0 {
+						_, ok := chapters[strconv.Itoa(ch.Count)]
+						write = ok
+					}
+				}
+			case "CHAPTER":
+				if ch != nil {
+					ch.Number = l.Macro.Arg(0)
+
+					if len(chapters) > 0 {
+						if !write {
+							_, ok := chapters[ch.Number]
+							write = ok
+						}
+					}
+				}
+			case "CHAPTER_TITLE":
+				if ch != nil {
+					ch.Title = l.Macro.Arg(0)
+
+					if len(chapters) > 0 {
+						if !write {
+							_, ok := chapters[ch.Title]
+							write = ok
+						}
+					}
+				}
+			}
+
+		doWrite:
+			if write {
+				if _, err := io.WriteString(tmp, l.Text); err != nil {
+					return err
+				}
+			}
+		}
+
+		defer os.Remove(tmp.Name())
+		defer tmp.Close()
 
 		f, err := os.Create(name)
 

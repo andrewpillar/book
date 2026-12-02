@@ -45,7 +45,8 @@ The third.`,
 CHAPTER II
 THE SECOND
 
-The second.`,
+The second.
+`,
 		},
 		{
 			[]string{path, "2:3"},
@@ -65,14 +66,16 @@ The third.`,
 
 	for _, test := range tests {
 		t.Run(fmt.Sprintf("%v", test.args), func(t *testing.T) {
+			defer buf.Reset()
+
 			if err := catCmd(CatCmd, test.args); err != nil {
 				t.Fatalf("catCmd(CatCmd, %v): %v\n", test, err)
 			}
 
 			if diff := cmp.Diff(test.want, buf.String()); diff != "" {
+				t.Log(buf.String())
 				t.Fatalf("catCmd(CatCmd, %v) mismatch (-want +got):\n%s", test.args, diff)
 			}
-			buf.Reset()
 		})
 	}
 }

@@ -1,9 +1,90 @@
 package main
 
+import (
+	"bytes"
+	"strconv"
+	"strings"
+)
+
 var CatCmd = &Command{
 	Usage: "cat <file> [chapter,...]",
 	Short: "print out text content of the manuscript",
 	Run:   catCmd,
+}
+
+func PrintEpigraph(cmd *Command, m *Manuscript) error {
+	for m.Parse() {
+		l := m.Line()
+
+		if l.Macro == nil {
+			for _, tok := range Tokenize(l.Text) {
+				if txt, ok := tok.(*Text); ok {
+					cmd.Print(txt.Value)
+				}
+			}
+
+			cmd.Println()
+			continue
+		}
+
+		if l.Macro.Name == "EPIGRAPH" {
+			if l.Macro.Arg(0) == "OFF" {
+				cmd.Println()
+				return nil
+			}
+		}
+	}
+
+	if err := m.Err(); err != nil {
+		return err
+	}
+	return nil
+}
+
+func PrintParagraph(cmd *Command, m *Manuscript) error {
+	var buf bytes.Buffer
+
+	newline := false
+
+	for m.Parse() {
+		l := m.Line()
+
+		if l.Macro == nil {
+			for _, tok := range Tokenize(l.Text) {
+				if txt, ok := tok.(*Text); ok {
+					buf.WriteString(txt.Value)
+				}
+				buf.WriteString(" ")
+			}
+			continue
+		}
+
+		if l.Macro.Name == "DROPCAP" {
+			buf.WriteString(l.Macro.Arg(0))
+			continue
+		}
+
+		if l.Macro.Name == "PP" {
+			newline = true
+			break
+		}
+
+		if l.Macro.Name == "COLLATE" {
+			newline = true
+			break
+		}
+	}
+
+	if err := m.Err(); err != nil {
+		return err
+	}
+
+	cmd.Print(strings.TrimSuffix(buf.String(), " "))
+
+	if newline {
+		cmd.Println()
+	}
+	return nil
 }
 
 func catCmd(cmd *Command, args []string) error {
@@ -11,105 +92,116 @@ func catCmd(cmd *Command, args []string) error {
 		return ErrUsage
 	}
 
-	file := args[0]
-	args = args[1:]
-
-	ms, err := ParseManuscript(file)
+	m, err := OpenManuscript(args[0])
 
 	if err != nil {
 		return err
 	}
 
-	sc := Scanner{
-		Tokens: ms.Tokens,
+	chapters, err := ExpandChapters(args[1:]...)
+
+	if err != nil {
+		return err
 	}
 
-	if len(args) > 0 {
-		chapters, err := ms.Chapters(args...)
+	var (
+		title  string
+		author string
+		ch     *Chapter
+	)
 
-		if err != nil {
-			return err
-		}
+	printedCover := false
+	printText := true
 
-		sc.Tokens = sc.Tokens[0:0]
+	chapterCount := 0
 
-		for _, tok := range ms.Tokens {
-			if m, ok := tok.(*Macro); ok {
-				switch m.Name {
-				case "DOCTITLE":
-					sc.Tokens = append(sc.Tokens, m)
-				case "AUTHOR":
-					sc.Tokens = append(sc.Tokens, m)
-				}
-			}
-		}
-
-		for _, ch := range chapters {
-			sc.Tokens = append(sc.Tokens, ch.Tokens...)
-		}
-
-		last := sc.Tokens[len(sc.Tokens)-1]
-
-		if m, ok := last.(*Macro); ok {
-			// Remove trailing COLLATE macro to prevent superfluous newlines
-			// from being printed.
-			if m.Name == "COLLATE" {
-				sc.Tokens = sc.Tokens[:len(sc.Tokens)-1]
-			}
-		}
-	}
-
-	tok := sc.Next()
-
-	for tok != nil {
-		if m, ok := tok.(*Macro); ok {
-			switch m.Name {
-			case "DOCTITLE":
-				title := m.Arg(0)
-				author := ""
-
-				tok = sc.Next()
-
-				for {
-					if tok == nil {
-						return nil
-					}
-					if m, ok := tok.(*Macro); ok && m.Name == "AUTHOR" {
-						author = m.Arg(0)
-						break
-					}
-					tok = sc.Next()
-				}
-
+	for m.Parse() {
+		if !printedCover {
+			if title != "" && author != "" {
 				cmd.Println(title, "by", author)
-				cmd.Println()
-			case "CHAPTER":
-				chapterStr := "CHAPTER"
 
-				if tok := sc.Peek(); tok != nil {
-					if m, ok := tok.(*Macro); ok && m.Name == "CHAPTER_STRING" {
-						chapterStr = m.Arg(0)
-						sc.Next()
-					}
-				}
-				cmd.Println(chapterStr, m.Arg(0))
-			case "CHAPTER_TITLE":
-				cmd.Println(m.Arg(0))
-				cmd.Println()
-			case "EPIGRAPH":
-				PrintEpigraph(cmd, &sc)
-				cmd.Println()
-			case "PP":
-				PrintParagraph(cmd, &sc)
-
-				if sc.Peek() != nil {
-					cmd.Println()
-					cmd.Println()
-				}
-			case "COLLATE":
+				printedCover = true
 			}
 		}
-		tok = sc.Next()
+
+		l := m.Line()
+
+		if l.Macro == nil {
+			continue
+		}
+
+		switch l.Macro.Name {
+		case "DOCTITLE":
+			title = l.Macro.Arg(0)
+		case "AUTHOR":
+			author = l.Macro.Arg(0)
+		case "DOCTYPE":
+			if l.Macro.Arg(0) == "CHAPTER" {
+				chapterCount++
+
+				ch = &Chapter{
+					Count:  chapterCount,
+					String: "CHAPTER",
+				}
+
+				if len(chapters) > 0 {
+					_, ok := chapters[strconv.Itoa(ch.Count)]
+					printText = ok
+				}
+			}
+		case "CHAPTER":
+			if ch != nil {
+				ch.Number = l.Macro.Arg(0)
+
+				if len(chapters) > 0 {
+					if !printText {
+						_, ok := chapters[strconv.Itoa(ch.Count)]
+						printText = ok
+					}
+				}
+			}
+		case "CHAPTER_STRING":
+			if ch != nil {
+				ch.String = l.Macro.Arg(0)
+			}
+		case "CHAPTER_TITLE":
+			if ch != nil {
+				ch.Title = l.Macro.Arg(0)
+
+				if len(chapters) > 0 {
+					if !printText {
+						_, ok := chapters[ch.Title]
+						printText = ok
+					}
+				}
+			}
+		case "START":
+			if ch != nil {
+				if printText {
+					cmd.Println()
+
+					if ch.Number != "" {
+						cmd.Println(ch.String, ch.Number)
+					}
+					if ch.Title != "" {
+						cmd.Println(ch.Title)
+					}
+					cmd.Println()
+				}
+			}
+		case "EPIGRAPH":
+			if printText {
+				PrintEpigraph(cmd, m)
+			}
+		case "PP":
+			if printText {
+				PrintParagraph(cmd, m)
+			}
+		}
+	}
+
+	if err := m.Err(); err != nil {
+		return err
 	}
 	return nil
 }

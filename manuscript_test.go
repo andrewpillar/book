@@ -1,346 +1,282 @@
 package main
 
 import (
-	"bytes"
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 )
 
-func TestManuscript(t *testing.T) {
-	file := filepath.Join("testdata", "dracula.mom")
-
-	ms, err := ParseManuscript(file)
-
-	if err != nil {
-		t.Fatalf("ParseManuscript(%q): %v\n", file, err)
-	}
-
-	if title := ms.DocTitle(); title != "DRACULA" {
-		t.Fatalf("ms.DocTitle() = %q, want = %q\n", title, "DRACULA")
-	}
-
-	if style := ms.PrintStyle(); style != "\\*[STYLE]" {
-		t.Fatalf("ms.PrintStyle() = %q, want = %q\n", style, "\\*[STYLE]")
-	}
-
-	m := ms.Macro("COPYRIGHT")
-
-	if val := m.Arg(1); val != `1897 \*[$AUTHOR]` {
-		t.Fatalf("m.Arg(1) = %q, want = %q\n", val, `1897 \*[$AUTHOR]`)
-	}
-
-	if author := ms.Author(); author != "Bram Stoker" {
-		t.Fatalf("ms.Author() = %q, want = %q\n", author, "Bram Stoker")
-	}
-
-	chapters, err := ms.Chapters()
-
-	if err != nil {
-		t.Fatalf("ms.Chapters(): %v\n", err)
-	}
-
-	if l := len(chapters); l != 2 {
-		t.Fatalf("len(chapters) = %v, want = %v\n", l, 2)
-	}
-
-	b, err := os.ReadFile(file)
-
-	if err != nil {
-		t.Fatalf("os.ReadFile(%q): %v\n", file, err)
-	}
-
-	var buf bytes.Buffer
-	ms.WriteTo(&buf)
-
-	if diff := cmp.Diff(string(b), buf.String()); diff != "" {
-		t.Fatalf("ms.WriteTo() mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestChapters(t *testing.T) {
-	file := filepath.Join("testdata", "chapters.mom")
-
-	ms, err := ParseManuscript(file)
-
-	if err != nil {
-		t.Fatalf("ParseManuscript(%q): %v\n", file, err)
-	}
-
+func TestTokenize(t *testing.T) {
 	tests := []struct {
-		names []string
-		want  []*Chapter
+		txt  string
+		want []Token
 	}{
 		{
-			nil,
-			[]*Chapter{
-				{
-					Manuscript: ms,
-					Count:      1,
-					Tokens: []Token{
-						&Macro{
-							Raw:  []rune(".CHAPTER I"),
-							Name: "CHAPTER",
-							Args: []string{"I"},
-						},
-						&Macro{
-							Raw:  []rune(`.CHAPTER_TITLE "THE FIRST"`),
-							Name: "CHAPTER_TITLE",
-							Args: []string{"THE FIRST"},
-						},
-						&Macro{
-							Raw:  []rune(".START"),
-							Name: "START",
-						},
-						&Macro{
-							Raw:  []rune(".EPIGRAPH"),
-							Name: "EPIGRAPH",
-						},
-						&Text{
-							Value: "The epigraph.",
-						},
-						&Macro{
-							Raw:  []rune(".EPIGRAPH OFF"),
-							Name: "EPIGRAPH",
-							Args: []string{"OFF"},
-						},
-						&Macro{
-							Raw:  []rune(".PP"),
-							Name: "PP",
-						},
-						&Text{
-							Value: "The first.",
-						},
-						&Macro{
-							Raw:  []rune(".COLLATE"),
-							Name: "COLLATE",
-						},
-					},
+			`\*[IT]italics text\*[PREV] goes here.`,
+			[]Token{
+				&Inline{
+					Escape: "IT",
 				},
-				{
-					Manuscript: ms,
-					Count:      2,
-					Tokens: []Token{
-						&Macro{
-							Raw:  []rune(".CHAPTER II"),
-							Name: "CHAPTER",
-							Args: []string{"II"},
-						},
-						&Macro{
-							Raw:  []rune(`.CHAPTER_TITLE "THE SECOND"`),
-							Name: "CHAPTER_TITLE",
-							Args: []string{"THE SECOND"},
-						},
-						&Macro{
-							Raw:  []rune(".START"),
-							Name: "START",
-						},
-						&Macro{
-							Raw:  []rune(".PP"),
-							Name: "PP",
-						},
-						&Text{
-							Value: "The second.",
-						},
-						&Macro{
-							Raw:  []rune(".COLLATE"),
-							Name: "COLLATE",
-						},
-					},
+				&Text{
+					Value: "italics text",
 				},
-				{
-					Manuscript: ms,
-					Count:      3,
-					Tokens: []Token{
-						&Macro{
-							Raw:  []rune(".CHAPTER III"),
-							Name: "CHAPTER",
-							Args: []string{"III"},
-						},
-						&Macro{
-							Raw:  []rune(`.CHAPTER_TITLE "THE THIRD"`),
-							Name: "CHAPTER_TITLE",
-							Args: []string{"THE THIRD"},
-						},
-						&Macro{
-							Raw:  []rune(".START"),
-							Name: "START",
-						},
-						&Macro{
-							Raw:  []rune(".PP"),
-							Name: "PP",
-						},
-						&Text{
-							Value: "The third.",
-						},
-					},
+				&Inline{
+					Escape: "PREV",
+				},
+				&Text{
+					Value: " goes here.",
 				},
 			},
 		},
 		{
-			[]string{"2"},
-			[]*Chapter{
-				{
-					Manuscript: ms,
-					Count:      2,
-					Tokens: []Token{
-						&Macro{
-							Raw:  []rune(".CHAPTER II"),
-							Name: "CHAPTER",
-							Args: []string{"II"},
-						},
-						&Macro{
-							Raw:  []rune(`.CHAPTER_TITLE "THE SECOND"`),
-							Name: "CHAPTER_TITLE",
-							Args: []string{"THE SECOND"},
-						},
-						&Macro{
-							Raw:  []rune(".START"),
-							Name: "START",
-						},
-						&Macro{
-							Raw:  []rune(".PP"),
-							Name: "PP",
-						},
-						&Text{
-							Value: "The second.",
-						},
-						&Macro{
-							Raw:  []rune(".COLLATE"),
-							Name: "COLLATE",
-						},
-					},
+			`\*[IT]italics text\*[PREV] goes here.\*[BD]`,
+			[]Token{
+				&Inline{
+					Escape: "IT",
+				},
+				&Text{
+					Value: "italics text",
+				},
+				&Inline{
+					Escape: "PREV",
+				},
+				&Text{
+					Value: " goes here.",
+				},
+				&Inline{
+					Escape: "BD",
 				},
 			},
 		},
 		{
-			[]string{"2:3"},
-			[]*Chapter{
-				{
-					Manuscript: ms,
-					Count:      2,
-					Tokens: []Token{
-						&Macro{
-							Raw:  []rune(".CHAPTER II"),
-							Name: "CHAPTER",
-							Args: []string{"II"},
-						},
-						&Macro{
-							Raw:  []rune(`.CHAPTER_TITLE "THE SECOND"`),
-							Name: "CHAPTER_TITLE",
-							Args: []string{"THE SECOND"},
-						},
-						&Macro{
-							Raw:  []rune(".START"),
-							Name: "START",
-						},
-						&Macro{
-							Raw:  []rune(".PP"),
-							Name: "PP",
-						},
-						&Text{
-							Value: "The second.",
-						},
-						&Macro{
-							Raw:  []rune(".COLLATE"),
-							Name: "COLLATE",
-						},
-					},
+			`\*[IT]italics text\*[PREV] goes here.\*[B`,
+			[]Token{
+				&Inline{
+					Escape: "IT",
 				},
-				{
-					Manuscript: ms,
-					Count:      3,
-					Tokens: []Token{
-						&Macro{
-							Raw:  []rune(".CHAPTER III"),
-							Name: "CHAPTER",
-							Args: []string{"III"},
-						},
-						&Macro{
-							Raw:  []rune(`.CHAPTER_TITLE "THE THIRD"`),
-							Name: "CHAPTER_TITLE",
-							Args: []string{"THE THIRD"},
-						},
-						&Macro{
-							Raw:  []rune(".START"),
-							Name: "START",
-						},
-						&Macro{
-							Raw:  []rune(".PP"),
-							Name: "PP",
-						},
-						&Text{
-							Value: "The third.",
-						},
-					},
+				&Text{
+					Value: "italics text",
+				},
+				&Inline{
+					Escape: "PREV",
+				},
+				&Text{
+					Value: " goes here.",
+				},
+				&Inline{
+					Escape: "B",
 				},
 			},
 		},
 	}
 
 	for _, test := range tests {
-		t.Run(fmt.Sprintf("%v", test.names), func(t *testing.T) {
-			chapters, err := ms.Chapters(test.names...)
+		t.Run(test.txt, func(t *testing.T) {
+			toks := Tokenize(test.txt)
 
-			if err != nil {
-				t.Fatalf("ms.Chapters(): %v\n", err)
-			}
-
-			if diff := cmp.Diff(test.want, chapters); diff != "" {
-				t.Fatalf("chapters mismatch (-want +got):\n%s", diff)
+			if diff := cmp.Diff(test.want, toks); diff != "" {
+				t.Fatalf("Tokenize(%q) mismatch (-want +got):\n%s", test.txt, diff)
 			}
 		})
 	}
 }
 
-func TestTokenize(t *testing.T) {
+func TestManuscriptParse(t *testing.T) {
+	t.Chdir("testdata")
+
 	tests := []struct {
 		name string
-		str  string
-		want []Token
+		want []*ManuscriptLine
 	}{
 		{
-			"italicised inline escape",
-			`\*[IT]italicised\*[PREV]`,
-			[]Token{
-				&Inline{
-					Escape: "IT",
+			"include-cycle.mom",
+			[]*ManuscriptLine{
+				{
+					Macro: &Macro{
+						Name: "DOCTYPE",
+						Args: []string{"CHAPTER"},
+					},
+					Text: ".DOCTYPE CHAPTER",
 				},
-				&Text{
-					Value: "italicised",
+				{
+					Macro: &Macro{
+						Name: "CHAPTER",
+						Args: []string{"I"},
+					},
+					Text: ".CHAPTER I",
 				},
-				&Inline{
-					Escape: "PREV",
+				{
+					Macro: &Macro{
+						Name: "START",
+					},
+					Text: ".START",
+				},
+				{
+					Macro: &Macro{
+						Name: "COLLATE",
+					},
+					Text: ".COLLATE",
 				},
 			},
 		},
 		{
-			"bold italicised inline escape",
-			`\*[BDI]bold italicised\*[PREV]`,
-			[]Token{
-				&Inline{
-					Escape: "BDI",
+			"include.mom",
+			[]*ManuscriptLine{
+				{
+					Macro: &Macro{
+						Name: "DOCTITLE",
+						Args: []string{"INCLUDE EXAMPLE"},
+					},
+					Text: `.DOCTITLE   "INCLUDE EXAMPLE"`,
 				},
-				&Text{
-					Value: "bold italicised",
+				{
+					Macro: &Macro{
+						Name: "PRINTSTYLE",
+						Args: []string{"TYPEWRITE"},
+					},
+					Text: ".PRINTSTYLE TYPEWRITE",
 				},
-				&Inline{
-					Escape: "PREV",
+				{
+					Macro: &Macro{
+						Name: "TITLE",
+						Args: []string{"DOC_COVER", "\\*[$DOCTITLE]"},
+					},
+					Text: `.TITLE      DOC_COVER "\*[$DOCTITLE]"`,
 				},
-			},
-		},
-		{
-			"unclosed inline escape",
-			`\*[BDI]bold italicised`,
-			[]Token{
-				&Inline{
-					Escape: "BDI",
+				{
+					Macro: &Macro{
+						Name: "AUTHOR",
+						Args: []string{"Andrew Pillar"},
+					},
+					Text: `.AUTHOR     "Andrew Pillar"`,
 				},
-				&Text{
-					Value: "bold italicised",
+				{
+					Macro: &Macro{
+						Name: "COPYRIGHT",
+						Args: []string{"DOC_COVER", "2026 \\*[$AUTHOR]"},
+					},
+					Text: `.COPYRIGHT  DOC_COVER "2026 \*[$AUTHOR]"`,
+				},
+				{
+					Macro: &Macro{
+						Name: "DOC_COVER",
+						Args: []string{"TITLE", "AUTHOR", "COPYRIGHT"},
+					},
+					Text: ".DOC_COVER  TITLE AUTHOR COPYRIGHT",
+				},
+				{
+					Macro: &Macro{
+						Name: "RECTO_VERSO",
+					},
+					Text: ".RECTO_VERSO",
+				},
+				{
+					Macro: &Macro{
+						Name: "HEADER_RECTO",
+						Args: []string{"CENTER", "\\E*[$AUTHOR]"},
+					},
+					Text: `.HEADER_RECTO CENTER "\E*[$AUTHOR]"`,
+				},
+				{
+					Macro: &Macro{
+						Name: "HEADER_VERSO",
+						Args: []string{"CENTER", "\\E*[$DOCTITLE]"},
+					},
+					Text: `.HEADER_VERSO CENTER "\E*[$DOCTITLE]"`,
+				},
+				{
+					Macro: &Macro{
+						Name: "DOCTYPE",
+						Args: []string{"CHAPTER"},
+					},
+					Text: ".DOCTYPE CHAPTER",
+				},
+				{
+					Macro: &Macro{
+						Name: "CHAPTER",
+						Args: []string{"I"},
+					},
+					Text: ".CHAPTER I",
+				},
+				{
+					Macro: &Macro{
+						Name: "CHAPTER_TITLE",
+						Args: []string{"THE FIRST"},
+					},
+					Text: `.CHAPTER_TITLE "THE FIRST"`,
+				},
+				{
+					Macro: &Macro{
+						Name: "START",
+					},
+					Text: `.START`,
+				},
+				{
+					Macro: &Macro{
+						Name: "EPIGRAPH",
+					},
+					Text: `.EPIGRAPH`,
+				},
+				{
+					Text: "The epigraph.",
+				},
+				{
+					Macro: &Macro{
+						Name: "EPIGRAPH",
+						Args: []string{"OFF"},
+					},
+					Text: `.EPIGRAPH OFF`,
+				},
+				{
+					Macro: &Macro{
+						Name: "PP",
+					},
+					Text: `.PP`,
+				},
+				{
+					Text: "The first.",
+				},
+				{
+					Macro: &Macro{
+						Name: "COLLATE",
+					},
+					Text: `.COLLATE`,
+				},
+				{
+					Macro: &Macro{
+						Name: "DOCTYPE",
+						Args: []string{"CHAPTER"},
+					},
+					Text: ".DOCTYPE CHAPTER",
+				},
+				{
+					Macro: &Macro{
+						Name: "CHAPTER",
+						Args: []string{"II"},
+					},
+					Text: ".CHAPTER II",
+				},
+				{
+					Macro: &Macro{
+						Name: "CHAPTER_TITLE",
+						Args: []string{"THE SECOND"},
+					},
+					Text: `.CHAPTER_TITLE "THE SECOND"`,
+				},
+				{
+					Macro: &Macro{
+						Name: "START",
+					},
+					Text: `.START`,
+				},
+				{
+					Macro: &Macro{
+						Name: "PP",
+					},
+					Text: `.PP`,
+				},
+				{
+					Text: "The second.",
 				},
 			},
 		},
@@ -348,82 +284,23 @@ func TestTokenize(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
-			toks := Tokenize(test.str)
+			m, err := OpenManuscript(test.name)
 
-			if diff := cmp.Diff(test.want, toks); diff != "" {
-				t.Errorf("Tokenize(%q) mismatch (-want +got):\n%s", test.str, diff)
-			}
-		})
-	}
-}
-
-func TestTextWords(t *testing.T) {
-	tests := []struct {
-		str  string
-		want []string
-	}{
-		{
-			"word word.",
-			[]string{"word", "word"},
-		},
-		{
-			"word—",
-			[]string{"word"},
-		},
-		{
-			"word”—word",
-			[]string{"word", "word"},
-		},
-		{
-			"word—word—word",
-			[]string{"word", "word", "word"},
-		},
-		{
-			"word word—",
-			[]string{"word", "word"},
-		},
-		{
-			`word—" word`,
-			[]string{`word`, "word"},
-		},
-		{
-			"—word—word",
-			[]string{"word", "word"},
-		},
-		{
-			`word, "—word word"`,
-			[]string{"word", `word`, `word`},
-		},
-		{
-			"word. word—word—",
-			[]string{"word", "word", "word"},
-		},
-		{
-			`word... word...word, word`,
-			[]string{"word", "word", "word", "word"},
-		},
-		{
-			`word. word—word...word`,
-			[]string{"word", "word", "word", "word"},
-		},
-		{
-			`word...," word`,
-			[]string{`word`, "word"},
-		},
-		{
-			`"—word—", word word...word...word "word...," word`,
-			[]string{`word`, "word", "word", "word", "word", `word`, "word"},
-		},
-	}
-
-	for _, test := range tests {
-		t.Run(test.str, func(t *testing.T) {
-			txt := Text{
-				Value: test.str,
+			if err != nil {
+				t.Fatalf("OpenManuscript(%q): %v\n", test.name, err)
 			}
 
-			if diff := cmp.Diff(test.want, txt.Words()); diff != "" {
-				t.Errorf("txt.Words() = %v, want = %v", txt.Words(), test.want)
+			defer m.Close()
+
+			i := 0
+
+			for m.Parse() {
+				l := m.Line()
+
+				if diff := cmp.Diff(test.want[i], l); diff != "" {
+					t.Fatalf("m.Line() mismatch (-want +got):\n%s", diff)
+				}
+				i++
 			}
 		})
 	}

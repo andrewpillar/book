@@ -2,7 +2,9 @@ package main
 
 import (
 	"flag"
+	"fmt"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 )
@@ -18,6 +20,16 @@ The -n flag will display chapter numbers, if listing a manuscript's chapters.
 The -wc flag will print the word count of each manuscript, or each chapter if
 an individual manuscript was given.`,
 	Run: lsCmd,
+}
+
+func FormatNumber(n int) string {
+	s := strconv.FormatInt(int64(n), 10)
+
+	for i := len(s); i > 3; {
+		i -= 3
+		s = s[:i] + "," + s[i:]
+	}
+	return s
 }
 
 func lsCmd(cmd *Command, args []string) error {
@@ -40,90 +52,75 @@ func lsCmd(cmd *Command, args []string) error {
 			return err
 		}
 
-		books := make([]*Manuscript, 0, len(names))
+		infos := make([]*Info, 0, len(names))
 		pad := 0
 
 		for _, name := range names {
-			ms, err := ParseManuscript(name)
+			info, err := ParseInfo(name)
 
 			if err != nil {
 				return err
 			}
 
-			title := ms.DocTitle()
+			infos = append(infos, info)
 
-			if l := utf8.RuneCountInString(title); l > pad {
+			if l := utf8.RuneCountInString(info.Title); l > pad {
 				pad = l
 			}
-			books = append(books, ms)
 		}
 
-		for _, b := range books {
-			title := b.DocTitle()
-
-			if title == "" {
+		for _, info := range infos {
+			// Most likely a file that is included by another, so skip over.
+			if info.Title == "" {
 				continue
 			}
 
 			if wc {
-				if n := pad - utf8.RuneCountInString(title); n > 0 {
-					title += strings.Repeat(" ", n)
+				if n := pad - utf8.RuneCountInString(info.Title); n > 0 {
+					info.Title += strings.Repeat(" ", n)
 				}
 
-				cmd.Printf("%s %6s\n", title, formatNumber(b.WordCount()))
+				cmd.Printf("%s %6s\n", info.Title, FormatNumber(info.WordCount))
 				continue
 			}
-			cmd.Println(title)
+			cmd.Println(info.Title)
 		}
 		return nil
 	}
 
-	ms, err := ParseManuscript(args[0])
+	info, err := ParseInfo(args[0])
 
 	if err != nil {
 		return err
 	}
 
-	chapters, err := ms.Chapters()
-
-	if err != nil {
-		return err
-	}
-
+	chapters := info.Chapters.All()
 	pad := 0
 
 	for _, ch := range chapters {
-		title := ch.Title()
-
-		if title == "" {
-			title = ch.Number()
+		if ch.Title == "" {
+			ch.Title = fmt.Sprintf("%s %s", ch.String, ch.Number)
 		}
 
-		if l := utf8.RuneCountInString(title); l > pad {
+		if l := utf8.RuneCountInString(ch.Title); l > pad {
 			pad = l
 		}
 	}
 
-	for i, ch := range chapters {
+	for _, ch := range chapters {
 		if number {
-			cmd.Printf("%3d ", i+1)
+			cmd.Printf("%3d ", ch.Count)
 		}
 
-		title := ch.Title()
-
-		if title == "" {
-			title = ch.Number()
-		}
-		cmd.Print(title)
+		cmd.Print(ch.Title)
 
 		if wc {
-			if n := pad - utf8.RuneCountInString(title); n > 0 {
+			if n := pad - utf8.RuneCountInString(ch.Title); n > 0 {
 				cmd.Print(strings.Repeat(" ", n))
 			}
-			cmd.Printf(" %6s", formatNumber(ch.WordCount()))
+			cmd.Printf(" %6s", FormatNumber(ch.WordCount))
 		}
 		cmd.Println()
 	}
-
 	return nil
 }

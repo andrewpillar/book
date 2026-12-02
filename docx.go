@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -12,14 +13,14 @@ import (
 
 const HeadingSize = 36
 
-func BuildCover(doc domain.Document, ms *Manuscript) error {
+func BuildCover(doc domain.Document, info *Info) error {
 	for i := 0; i < 10; i++ {
 		if _, err := doc.AddParagraph(); err != nil {
 			return err
 		}
 	}
 
-	for i, txt := range []string{ms.DocTitle(), "by", ms.Author()} {
+	for i, txt := range []string{info.Title, "by", info.Author} {
 		p, err := doc.AddParagraph()
 
 		if err != nil {
@@ -82,18 +83,53 @@ func BuildCover(doc domain.Document, ms *Manuscript) error {
 		return err
 	}
 
-	r.SetText(fmt.Sprintf("© %d %s", time.Now().Year(), ms.Author()))
+	r.SetText(fmt.Sprintf("© %d %s", time.Now().Year(), info.Author))
+	return nil
+}
+
+const (
+	LineSpacing = 480
+	ParaIndent  = 567
+)
+
+func BuildHeading(doc domain.Document, txt string) error {
+	p, err := doc.AddParagraph()
+
+	if err != nil {
+		return err
+	}
+
+	p.SetLineSpacing(domain.LineSpacing{
+		Value: LineSpacing,
+	})
+
+	if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
+		return err
+	}
+
+	r, err := p.AddRun()
+
+	if err != nil {
+		return err
+	}
+
+	if err := r.SetSize(HeadingSize); err != nil {
+		return err
+	}
+
+	if err := r.SetText(txt); err != nil {
+		return err
+	}
 	return nil
 }
 
 func BuildText(p domain.Paragraph, txt string) error {
-	sc := Scanner{
-		Tokens: Tokenize(txt),
-	}
+	toks := Tokenize(txt)
+	i := 0
 
-	tok := sc.Next()
+	for i < len(toks) {
+		tok := toks[i]
 
-	for tok != nil {
 		switch v := tok.(type) {
 		case *Inline:
 			r, err := p.AddRun()
@@ -114,19 +150,19 @@ func BuildText(p domain.Paragraph, txt string) error {
 					r.SetBold(true)
 				}
 
-				tok = sc.Next()
+				i++
 
 			inner:
-				for tok != nil {
+				for i < len(toks) {
+					tok = toks[i]
+
 					switch v := tok.(type) {
 					case *Inline:
-						if v.Escape == "PREV" {
-							break inner
-						}
+						break inner
 					case *Text:
 						r.SetText(v.Value)
 					}
-					tok = sc.Next()
+					i++
 				}
 			case "lq":
 				r, err := p.AddRun()
@@ -151,21 +187,16 @@ func BuildText(p domain.Paragraph, txt string) error {
 			}
 			r.SetText(v.Value)
 		}
-		tok = sc.Next()
+		i++
 	}
 	return nil
 }
 
-const (
-	LineSpacing = 480
-	ParaIndent  = 567
-)
-
-func WriteToDOCX(name string, ms *Manuscript) error {
+func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[string]struct{}) error {
 	doc := docx.NewDocument()
 	doc.SetMetadata(&domain.Metadata{
-		Title:   ms.DocTitle(),
-		Creator: ms.Author(),
+		Title:   info.Title,
+		Creator: info.Author,
 		Created: time.Now().Format(time.RFC3339),
 	})
 
@@ -193,7 +224,7 @@ func WriteToDOCX(name string, ms *Manuscript) error {
 		f.SetDefaultFontSize(24)
 	}
 
-	if err := BuildCover(doc, ms); err != nil {
+	if err := BuildCover(doc, info); err != nil {
 		return err
 	}
 
@@ -240,198 +271,169 @@ func WriteToDOCX(name string, ms *Manuscript) error {
 		}
 	}
 
-	sc := Scanner{
-		Tokens: ms.Tokens,
-	}
+	wordSum := 0
+	inSentence := false
 
-	var buf bytes.Buffer
+	chapterCount := 0
+	write := true
 
 	firstPara := true
 
-	tok := sc.Next()
+	var (
+		buf bytes.Buffer
+		ch  *Chapter
+	)
 
-	for tok != nil {
-		if m, ok := tok.(*Macro); ok {
-			switch m.Name {
-			case "CHAPTER":
-				str := "CHAPTER"
-
-				if tok := sc.Peek(); tok != nil {
-					if m, ok := tok.(*Macro); ok && m.Name == "CHAPTER_STRING" {
-						str = m.Arg(0)
-						sc.Next()
-					}
-				}
-
-				p, err := doc.AddParagraph()
-
-				if err != nil {
-					return err
-				}
-
-				p.SetLineSpacing(domain.LineSpacing{
-					Value: LineSpacing,
-				})
-
-				if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
-					return err
-				}
-
-				r, err := p.AddRun()
-
-				if err != nil {
-					return err
-				}
-
-				if err := r.SetSize(HeadingSize); err != nil {
-					return err
-				}
-
-				if err := r.SetText(fmt.Sprintf("%s %s", str, m.Arg(0))); err != nil {
-					return err
-				}
-
-				if err := r.SetBold(true); err != nil {
-					return err
-				}
-			case "CHAPTER_TITLE":
-				p, err := doc.AddParagraph()
-
-				if err != nil {
-					return err
-				}
-
-				p.SetLineSpacing(domain.LineSpacing{
-					Value: LineSpacing,
-				})
-
-				if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
-					return err
-				}
-
-				r, err := p.AddRun()
-
-				if err != nil {
-					return err
-				}
-
-				if err := r.SetSize(HeadingSize); err != nil {
-					return err
-				}
-
-				if err := r.SetText(m.Arg(0)); err != nil {
-					return err
-				}
-
-				if err := r.SetBold(true); err != nil {
-					return err
-				}
-
-				if err := r.SetItalic(true); err != nil {
-					return err
-				}
-			case "EPIGRAPH":
-				tok = sc.Next()
-
-			epiLoop:
-				for tok != nil {
-					switch v := tok.(type) {
-					case *Macro:
-						if v.Name == "EPIGRAPH" {
-							break epiLoop
-						}
-					case *Text:
-						if v.Value != "" {
-							p, err := doc.AddParagraph()
-
-							if err != nil {
-								return err
-							}
-
-							p.SetLineSpacing(domain.LineSpacing{
-								Value: LineSpacing,
-							})
-
-							if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
-								return err
-							}
-
-							if err := BuildText(p, v.Value); err != nil {
-								return err
-							}
-						}
-					}
-					tok = sc.Next()
-				}
-			case "PP":
-				if tok := sc.Peek(); tok != nil {
-					if m, ok := tok.(*Macro); ok {
-						switch m.Name {
-						case "DROPCAP":
-							buf.WriteString(m.Arg(0))
-							sc.Next()
-						case "PP":
-							tok = sc.Next()
-							continue
-						}
-					}
-				}
-
-				tok = sc.Next()
-
-				p, err := doc.AddParagraph()
-
-				if err != nil {
-					return err
-				}
-
-				if !firstPara {
-					p.SetIndent(domain.Indentation{
-						FirstLine: ParaIndent,
-					})
-				}
-
-				p.SetLineSpacing(domain.LineSpacing{
-					Value: LineSpacing,
-				})
-
-			paraLoop:
-				for tok != nil {
-					switch v := tok.(type) {
-					case *Macro:
-						if v.Name == "PP" {
-							firstPara = false
-							sc.Back()
-							break paraLoop
-						}
-						if v.Name == "COLLATE" {
-							firstPara = true
-							sc.Back()
-							break paraLoop
-						}
-						if v.Name == "RIGHT" {
-							p.SetAlignment(domain.AlignmentRight)
-						}
-					case *Text:
-						buf.WriteString(v.Value)
-						buf.WriteString(" ")
-					}
-					tok = sc.Next()
-				}
-
-				if err := BuildText(p, strings.TrimSuffix(buf.String(), " ")); err != nil {
-					return err
-				}
-				buf.Reset()
-			case "COLLATE":
-				firstPara = true
-
-				if err := doc.AddPageBreak(); err != nil {
-					return err
-				}
+	for m.Parse() {
+		if wc > 0 {
+			if wordSum >= wc && !inSentence {
+				break
 			}
 		}
-		tok = sc.Next()
+
+		l := m.Line()
+
+		if l.Macro == nil {
+			wordSum += CountWords(l.Text)
+
+			for _, r := range l.Text {
+				inSentence = r != '.'
+			}
+		}
+
+		switch l.Macro.Name {
+		case "DOCTYPE":
+			if l.Macro.Arg(0) == "CHAPTER" {
+				chapterCount++
+
+				ch = &Chapter{
+					Count:  chapterCount,
+					String: "CHAPTER",
+				}
+
+				if len(chapters) > 0 {
+					_, ok := chapters[strconv.Itoa(ch.Count)]
+					write = ok
+				}
+			}
+		case "CHAPTER":
+			if ch != nil {
+				ch.Number = l.Macro.Arg(0)
+
+				if len(chapters) > 0 {
+					if !write {
+						_, ok := chapters[ch.Number]
+						write = ok
+					}
+				}
+			}
+		case "CHAPTER_STRING":
+			if ch != nil {
+				ch.String = l.Macro.Arg(0)
+			}
+		case "CHAPTER_TITLE":
+			if ch != nil {
+				ch.Title = l.Macro.Arg(0)
+
+				if len(chapters) > 0 {
+					if !write {
+						_, ok := chapters[ch.Title]
+						write = ok
+					}
+				}
+			}
+		case "START":
+			if ch != nil {
+				if write {
+					if ch.Number != "" {
+						if err := BuildHeading(doc, fmt.Sprintf("%s %s", ch.String, ch.Number)); err != nil {
+							return err
+						}
+					}
+
+					if ch.Title != "" {
+						if err := BuildHeading(doc, ch.Title); err != nil {
+							return err
+						}
+					}
+				}
+			}
+		case "EPIGRAPH":
+			for m.Parse() {
+				l := m.Line()
+
+				if l.Macro == nil {
+					p, err := doc.AddParagraph()
+
+					if err != nil {
+						return err
+					}
+
+					p.SetLineSpacing(domain.LineSpacing{
+						Value: LineSpacing,
+					})
+
+					if err := p.SetAlignment(domain.AlignmentCenter); err != nil {
+						return err
+					}
+
+					if err := BuildText(p, l.Text); err != nil {
+						return err
+					}
+					continue
+				}
+
+				if l.Macro.Name == "EPIGRAPH" {
+					if l.Macro.Arg(0) == "OFF" {
+						break
+					}
+				}
+			}
+		case "PP":
+			p, err := doc.AddParagraph()
+
+			if err != nil {
+				return err
+			}
+
+			if !firstPara {
+				p.SetIndent(domain.Indentation{
+					FirstLine: ParaIndent,
+				})
+			}
+
+			p.SetLineSpacing(domain.LineSpacing{
+				Value: LineSpacing,
+			})
+
+		paraLoop:
+			for m.Parse() {
+				l := m.Line()
+
+				if l.Macro == nil {
+					buf.WriteString(l.Text)
+					buf.WriteString(" ")
+					continue
+				}
+
+				switch l.Macro.Name {
+				case "PP":
+					firstPara = false
+					break paraLoop
+				case "RIGHT":
+					p.SetAlignment(domain.AlignmentRight)
+				case "COLLATE":
+					firstPara = true
+					ch = nil
+					break paraLoop
+				}
+			}
+
+			if err := BuildText(p, strings.TrimSuffix(buf.String(), " ")); err != nil {
+				return err
+			}
+			buf.Reset()
+		}
 	}
 
 	if err := doc.SaveAs(name); err != nil {

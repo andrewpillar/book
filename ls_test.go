@@ -27,7 +27,7 @@ NO CHAPTERS EXAMPLE
 		{
 			[]string{"-wc"},
 			`CHAPTERS EXAMPLE         8
-DRACULA             11,219
+DRACULA             11,167
 INCLUDE EXAMPLE          6
 NO CHAPTERS EXAMPLE      2
 `,
@@ -38,8 +38,8 @@ NO CHAPTERS EXAMPLE      2
 		},
 		{
 			[]string{"dracula.mom"},
-			`Chapter I
-Chapter II
+			`CHAPTER I
+CHAPTER II
 `,
 		},
 		{
@@ -66,6 +66,8 @@ THE SECOND
 
 	for _, test := range tests {
 		t.Run(fmt.Sprintf("%v", test.args), func(t *testing.T) {
+			defer buf.Reset()
+
 			if err := lsCmd(LsCmd, test.args); err != nil {
 				t.Fatalf("lsCmd(LsCmd, %v): %v\n", test, err)
 			}
@@ -73,7 +75,6 @@ THE SECOND
 			if diff := cmp.Diff(test.want, buf.String()); diff != "" {
 				t.Fatalf("lsCmd(LsCmd, %v) mismatch (-want +got):\n%s", test.args, diff)
 			}
-			buf.Reset()
 		})
 	}
 }
