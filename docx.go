@@ -299,6 +299,7 @@ func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[st
 			for _, r := range l.Text {
 				inSentence = r != '.'
 			}
+			continue
 		}
 
 		switch l.Macro.Name {

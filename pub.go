@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"errors"
 	"flag"
-	"io"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -79,17 +79,17 @@ func pubCmd(cmd *Command, args []string) error {
 		return err
 	}
 
+	info, err := ParseInfo(file)
+
+	if err != nil {
+		return err
+	}
+
 	dir := filepath.Dir(file)
 
 	// Change into the directory of the source file being published. This ensures
 	// any relative paths used in INCLUDE and PDF_IMAGE macros remain correct.
 	if err := os.Chdir(dir); err != nil {
-		return err
-	}
-
-	info, err := ParseInfo(file)
-
-	if err != nil {
 		return err
 	}
 
@@ -129,6 +129,7 @@ func pubCmd(cmd *Command, args []string) error {
 
 	// Since we're now in the same directory as the file itself, we can discard
 	// the absolute path, and use the base.
+	file = filepath.Base(file)
 	name = filepath.Base(name)
 
 	wordSum := 0
@@ -229,7 +230,7 @@ func pubCmd(cmd *Command, args []string) error {
 
 		doWrite:
 			if write {
-				if _, err := io.WriteString(tmp, l.Text); err != nil {
+				if _, err := fmt.Fprintln(tmp, l.Text); err != nil {
 					return err
 				}
 			}
