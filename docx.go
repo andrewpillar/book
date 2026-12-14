@@ -426,6 +426,10 @@ func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[st
 				case "COLLATE":
 					firstPara = true
 					ch = nil
+
+					if _, err := doc.AddSectionWithBreak(domain.SectionBreakTypeNextPage); err != nil {
+						return err
+					}
 					break paraLoop
 				}
 			}
