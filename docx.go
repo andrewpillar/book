@@ -418,6 +418,8 @@ func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[st
 				}
 
 				switch l.Macro.Name {
+				case "DROPCAP":
+					buf.WriteString(l.Macro.Arg(0))
 				case "PP":
 					firstPara = false
 					break paraLoop
