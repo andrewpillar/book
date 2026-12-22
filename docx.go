@@ -391,6 +391,7 @@ func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[st
 				}
 			}
 		case "PP":
+		buildPara:
 			p, err := doc.AddParagraph()
 
 			if err != nil {
@@ -409,7 +410,7 @@ func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[st
 
 		paraLoop:
 			for m.Parse() {
-				l := m.Line()
+				l = m.Line()
 
 				if l.Macro == nil {
 					buf.WriteString(l.Text)
@@ -422,7 +423,11 @@ func WriteToDOCX(name string, info *Info, m *Manuscript, wc int, chapters map[st
 					buf.WriteString(l.Macro.Arg(0))
 				case "PP":
 					firstPara = false
-					break paraLoop
+					if err := BuildText(p, strings.TrimSuffix(buf.String(), " ")); err != nil {
+						return err
+					}
+					buf.Reset()
+					goto buildPara
 				case "RIGHT":
 					p.SetAlignment(domain.AlignmentRight)
 				case "COLLATE":
